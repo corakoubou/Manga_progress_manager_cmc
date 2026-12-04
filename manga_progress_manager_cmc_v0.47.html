@@ -417,6 +417,13 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
 .comicReader.textMode .comicImageArea{width:auto;min-width:0;flex:1 1 0}
 .comicReader.textMode .comicControls{position:static!important;flex:0 0 auto;max-width:100%;min-width:0;gap:6px}
 
+
+.thumbBubbleCanvas{position:relative;flex:none;display:flex;align-items:center;justify-content:center;background:white;overflow:hidden;color:#333}
+.thumbOnlyImage .thumbBubbleCanvas>img{display:block;width:100%;height:100%;object-fit:fill}
+.thumbBubbleSettings{position:fixed;right:16px;bottom:16px;width:350px;max-width:calc(100vw - 32px);padding:10px;z-index:30;background:var(--panel2);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 24px #0008;color:var(--text);cursor:default}
+.thumbBubbleSettings[hidden]{display:none!important}
+.thumbBubbleSettings.bubbleSettingsVisible .comicBubbleDetails{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;padding:0}
+.thumbBubbleSettings .comicBubbleDetails label{font-size:11px;display:grid;gap:2px}
 </style>
 </head>
 <body>
@@ -573,6 +580,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
       <label>表示順 <select id="thumbOrderSource"><option value="original">CMC元順</option><option value="custom">変更した順番</option></select></label>
       <button id="comicToggle" type="button">コミックモード</button>
       <button id="comicTextToggle" type="button" aria-pressed="false" disabled>テキストモード：OFF</button>
+      <button id="thumbBubbleUndo" class="comicBubbleUndo" type="button" hidden disabled>吹き出しを元に戻す</button>
       <button id="exportComicNotes" type="button">コミックメモTXT出力</button>
       <button id="exportComicBundle" type="button">画像＋メモJSON出力</button>
       <button id="importComicBundle" type="button">画像＋メモJSON読込</button>
@@ -1721,14 +1729,14 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   function saveComicBubbles(){if(project.name){localStorage.setItem(comicBubblesKey(),JSON.stringify(comicBubbles));localStorage.setItem(comicBubblesKey()+":defaults",JSON.stringify(comicBubbleDefaults))}}
   function getComicBubbles(key){return comicBubbles[key]??=([])}
   function rememberComicBubbles(key){comicBubbleUndo.push({key,bubbles:getComicBubbles(key).map(b=>({...b}))});if(comicBubbleUndo.length>10)comicBubbleUndo.shift()}
-  function refreshComicBubbles(details=false){for(const view of comicBubbleViews){view.paint();if(details)view.details()}document.querySelectorAll(".comicBubbleUndo").forEach(button=>button.disabled=!comicBubbleUndo.length)}
-  function mountComicBubbles(canvas,noteArea,p,key){
+  function refreshComicBubbles(details=false){for(const view of comicBubbleViews){view.paint();if(details)view.details()}document.querySelectorAll(".comicBubbleUndo").forEach(button=>button.disabled=!comicBubbleUndo.length);if(!comicMode)document.querySelectorAll(".thumbOnlyCard").forEach(card=>card.classList.toggle("active",Number(card.dataset.pageNo)===selectedPageNo))}
+  function mountComicBubbles(canvas,noteArea,p,key,list=false){
     const editing=comicTextMode;
     const layer=document.createElement("div");layer.className="comicBubbleLayer";canvas.appendChild(layer);
     const panel=document.createElement("div");panel.className="comicBubbleDetails";if(editing)noteArea.appendChild(panel);
     let nodes=new Map();
     const current=()=>activeComicBubble?.key===key?getComicBubbles(key)[activeComicBubble.index]:null;
-    const select=b=>{activeComicBubble={key,index:getComicBubbles(key).indexOf(b)};refreshComicBubbles(true)};
+    const select=b=>{selectedPageNo=p.pageNo;if(list)document.querySelectorAll(".thumbOnlyCard").forEach(card=>card.classList.toggle("active",Number(card.dataset.pageNo)===p.pageNo));activeComicBubble={key,index:getComicBubbles(key).indexOf(b)};refreshComicBubbles(true)};
     function paint(){
       const bubbles=getComicBubbles(key),keep=new Set(bubbles);
       for(const [b,node] of nodes)if(!keep.has(b)){node.remove();nodes.delete(b)}
@@ -1775,12 +1783,13 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
       panel.replaceChildren();const b=current();
       const selected=!!b;
       noteArea.classList.toggle('bubbleSettingsVisible',selected);
+      if(list)noteArea.hidden=!selected;
       noteArea.querySelector(':scope > label').hidden=selected;
       noteArea.querySelector(':scope > textarea').hidden=selected;
       panel.hidden=!selected;
       if(!selected)return;
       const heading=document.createElement('strong');heading.textContent='吹き出し設定';heading.title='本文は吹き出しをダブルクリックして直接編集できます（Enterで改行）。';panel.appendChild(heading);
-      const back=document.createElement('button');back.type='button';back.className='comicBackToMemo';back.textContent='メモに戻る';back.title='吹き出しの選択を解除してメモを表示';back.onclick=()=>{activeComicBubble=null;refreshComicBubbles(true)};panel.appendChild(back);
+      const back=document.createElement('button');back.type='button';back.className='comicBackToMemo';back.textContent=list?'編集を閉じる':'メモに戻る';back.title=list?'吹き出しの選択を解除して設定を閉じる':'吹き出しの選択を解除してメモを表示';back.onclick=()=>{activeComicBubble=null;refreshComicBubbles(true)};panel.appendChild(back);
       const undo=document.createElement('button');undo.type='button';undo.textContent='元に戻す';undo.className='comicBubbleUndo';undo.disabled=!comicBubbleUndo.length;undo.onclick=()=>{const step=comicBubbleUndo.pop();if(!step)return;comicBubbles[step.key]=step.bubbles;activeComicBubble=null;saveComicBubbles();refreshComicBubbles(true)};
       const fields=[['shape','形', [['ellipse','楕円'],['rectangle','四角']]],['width','幅（画像に対する％）',8,90],['height','高さ（画像に対する％）',8,90],['borderWidth','枠線の太さ（px）',0,12],['padding','文字の余白（px）',0,40],['textAlign','文字の揃え方',[['start','上揃え'],['center','中央揃え'],['end','下揃え']]],['size','文字サイズ（px）',10,48],['font','フォント',[['gothic','ゴシック体'],['mincho','明朝体'],['rounded','丸ゴシック体']]]];
       for(const [field,title,options,max] of fields){
@@ -1798,7 +1807,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
       if(e.target.closest('.comicBubbleNode'))return;e.stopPropagation();
       if(activeComicBubble){activeComicBubble=null;refreshComicBubbles(true);return}
       const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;
-      rememberComicBubbles(key);const b=readComicBubble({...comicBubbleDefaults,x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height,text:''});getComicBubbles(key).push(b);activeComicBubble={key,index:getComicBubbles(key).length-1};saveComicBubbles();refreshComicBubbles(true);
+      selectedPageNo=p.pageNo;rememberComicBubbles(key);const b=readComicBubble({...comicBubbleDefaults,x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height,text:''});getComicBubbles(key).push(b);activeComicBubble={key,index:getComicBubbles(key).length-1};saveComicBubbles();refreshComicBubbles(true);
     });
     comicBubbleViews.push({paint,details});paint();details();
   }
@@ -1920,7 +1929,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     for(const observer of comicCanvasObservers)observer.disconnect();comicCanvasObservers=[];
     const reader=$("#comicReader");reader.classList.toggle("textMode",comicTextMode);
     if(comicTextMode){reader.scrollLeft=0;reader.scrollTop=0}
-    $("#comicTextToggle").disabled=false;
+    $("#comicTextToggle").disabled=false;$("#thumbBubbleUndo").hidden=true;
     $("#comicTextToggle").textContent="テキストモード："+(comicTextMode?"ON":"OFF");
     $("#comicTextToggle").setAttribute("aria-pressed",String(comicTextMode));
     comicBubbleViews=[];
@@ -1978,7 +1987,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   }
   function setComicMode(on){
     comicMode=on;
-    $("#comicTextToggle").disabled=!on;
+    $("#comicTextToggle").disabled=!project.pages.length;activeComicBubble=null;
     $("#thumbOnlyScroller").classList.toggle("hidden",on);
     $("#comicReader").classList.toggle("hidden",!on);
     // サイズ調整は一覧・コミックの両モードで利用可能
@@ -1989,9 +1998,11 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   $("#comicBubbleUndoGlobal").onclick=()=>{
     const step=comicBubbleUndo.pop();if(!step)return;comicBubbles[step.key]=step.bubbles;activeComicBubble=null;saveComicBubbles();refreshComicBubbles(true);
   };
+  $("#thumbBubbleUndo").onclick=()=>{const step=comicBubbleUndo.pop();if(!step)return;comicBubbles[step.key]=step.bubbles;activeComicBubble=null;saveComicBubbles();refreshComicBubbles(true)};
+  $("#thumbOnlyScroller").addEventListener("click",e=>{if(!e.target.closest(".thumbOnlyCard,.thumbBubbleSettings")){activeComicBubble=null;refreshComicBubbles(true)}});
   $("#comicToggle").onclick=()=>setComicMode(!comicMode);
   $("#comicTextToggle").onclick=()=>{
-    comicTextMode=!comicTextMode;localStorage.setItem(COMIC_TEXT_MODE_KEY,String(comicTextMode));renderComic();
+    comicTextMode=!comicTextMode;activeComicBubble=null;localStorage.setItem(COMIC_TEXT_MODE_KEY,String(comicTextMode));if(comicMode)renderComic();else renderThumbOnly();
   };
   $("#comicLeft").onclick=()=>{if(!comicTextMode)comicMove(1);else{activeComicBubble=null;refreshComicBubbles(true)}};
   $("#comicRight").onclick=()=>{if(!comicTextMode)comicMove(-1);else{activeComicBubble=null;refreshComicBubbles(true)}};
@@ -2002,6 +2013,9 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   const THUMB_ONLY_SIZE_KEY="mangaProgress:thumbOnlySize";
   function renderThumbOnly(){
     if(comicMode){renderComic();return}
+    comicBubbleViews=[];for(const observer of comicCanvasObservers)observer.disconnect();comicCanvasObservers=[];
+    $("#comicTextToggle").disabled=!project.pages.length;$("#comicTextToggle").textContent="テキストモード："+(comicTextMode?"ON":"OFF");$("#comicTextToggle").setAttribute("aria-pressed",String(comicTextMode));
+    $("#thumbBubbleUndo").hidden=!comicTextMode;$("#thumbBubbleUndo").disabled=!comicBubbleUndo.length;
     const scroller=$("#thumbOnlyScroller") || $("#thumbOnlyRow")?.parentElement;
     const keepLeft=scroller?.scrollLeft||0;
     const keepTop=scroller?.scrollTop||0;
@@ -2014,9 +2028,19 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     for(const [displayIndex,p] of orderedPages().entries()){
       const r=getRec(p),card=document.createElement("div");
       card.className="thumbOnlyCard "+statusClass(r.status)+(p.pageNo===selectedPageNo?" active":"");
-      card.innerHTML=`<div class="thumbOnlyImage">${p.url?`<img src="${p.url}" alt="${p.pageNo}ページ">`:`<span class="small">${p.previewError?"読込失敗":"No Preview"}</span>`}</div><div class="thumbOnlyMeta"><span>${r.important?"★ ":""}${displayIndex+1}ページ${$("#thumbOrderSource").value==="custom"?` (元${p.pageNo}P)`:""}</span><span>${Number(r.progress)||0}%</span></div>`;
-      card.onclick=()=>{selectedPageNo=p.pageNo;renderThumbOnly()};
-      card.ondblclick=()=>{selectedPageNo=p.pageNo;setMode("manage");renderGrid();renderEditor()};
+      card.dataset.pageNo=p.pageNo;
+      card.innerHTML=`<div class="thumbOnlyImage"></div><div class="thumbOnlyMeta"><span>${r.important?"★ ":""}${displayIndex+1}ページ${$("#thumbOrderSource").value==="custom"?` (元${p.pageNo}P)`:""}</span><span>${Number(r.progress)||0}%</span></div>`;
+      const imageArea=card.querySelector('.thumbOnlyImage'),canvas=document.createElement('div');canvas.className='thumbBubbleCanvas';imageArea.appendChild(canvas);
+      let ratio=1240/1754;
+      const fit=()=>{if(!canvas.isConnected)return;const width=Math.min(imageArea.clientWidth,imageArea.clientHeight*ratio);canvas.style.width=width+'px';canvas.style.height=width/ratio+'px'};
+      if(p.url){const img=document.createElement('img');img.src=p.url;img.alt=`${p.pageNo}ページ`;img.draggable=false;img.onload=()=>{ratio=img.naturalWidth/img.naturalHeight||ratio;fit()};canvas.appendChild(img)}
+      else{const empty=document.createElement('span');empty.className='small';empty.textContent=p.previewError?'読込失敗':'No Preview';canvas.appendChild(empty)}
+      const settings=document.createElement('div');settings.className='comicNoteArea thumbBubbleSettings';settings.hidden=true;settings.setAttribute('aria-label',`${p.pageNo}ページの吹き出し設定`);settings.append(document.createElement('label'),document.createElement('textarea'));card.appendChild(settings);
+      for(const event of ['click','pointerdown','keydown'])settings.addEventListener(event,e=>e.stopPropagation());
+      mountComicBubbles(canvas,settings,p,String(p.pageNo),true);
+      const observer=new ResizeObserver(fit);observer.observe(imageArea);comicCanvasObservers.push(observer);requestAnimationFrame(fit);
+      card.onclick=()=>{selectedPageNo=p.pageNo;activeComicBubble=null;renderThumbOnly()};
+      card.ondblclick=()=>{if(comicTextMode)return;selectedPageNo=p.pageNo;setMode("manage");renderGrid();renderEditor()};
       row.appendChild(card);
     }
     if(scroller){
@@ -2031,7 +2055,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   async function refreshThumbOnlyPreviews(){
     if(thumbAutoRefreshBusy || $("#thumbMode").classList.contains("hidden"))return;
     if(!currentDirectoryHandle || !project.pages.length)return;
-    if(comicMode&&$("#comicReader").contains(document.activeElement)&&document.activeElement.matches("textarea,input,select,.comicTextMove,.comicTextResize"))return;
+    if($("#thumbMode").contains(document.activeElement)&&document.activeElement.matches("textarea,input,select,[contenteditable]"))return;
     if(!await ensureDirectoryPermission(currentDirectoryHandle,false))return;
 
     thumbAutoRefreshBusy=true;
