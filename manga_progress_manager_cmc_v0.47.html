@@ -424,6 +424,10 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
 .thumbBubbleSettings[hidden]{display:none!important}
 .thumbBubbleSettings.bubbleSettingsVisible .comicBubbleDetails{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;padding:0}
 .thumbBubbleSettings .comicBubbleDetails label{font-size:11px;display:grid;gap:2px}
+
+.clipWorkTime{padding:6px 8px;font-size:12px;font-weight:700;color:#bfe1ff;background:#1b2b3b;overflow-wrap:anywhere}
+.selectedClipTime{font-size:18px;padding:10px;margin-bottom:12px;border-radius:6px}
+.clipTimeTotal{margin-bottom:12px}.taskOverviewThumb .clipWorkTime{text-align:center;width:100%;border-radius:4px}
 </style>
 </head>
 <body>
@@ -504,6 +508,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
         <div class="editorSideBySide">
           <div class="selectedPreview" id="selectedPreview"></div>
           <div class="editorInputs">
+        <div id="selectedClipTime" class="clipWorkTime selectedClipTime"></div>
         <div class="grid2">
           <div class="field">
             <label>ページステータス</label>
@@ -653,6 +658,12 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     <div id="statsEmpty" class="statsEmpty">作品フォルダーを読み込むと統計を表示します。</div>
 
     <div id="statsContent" class="hidden">
+      <div class="statsCard clipTimeTotal">
+        <div class="label">クリスタ 総作業時間</div>
+        <div class="value" id="stClipTime">未取得</div>
+        <div class="small" id="stClipTimeHours"></div>
+        <div class="statusLine" id="stClipTimeCoverage"></div>
+      </div>
       <div class="statsCard">
         <div class="label">作品全体進捗</div>
         <div class="value" id="stOverallPct">0%</div>
@@ -1033,11 +1044,11 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     if(!(blob instanceof Uint8Array))throw new Error("ImageDataがBLOBではありません");
     if(!matchAt(blob,0,PNG_SIG))throw new Error("ImageDataがPNGではありません");
 
-    let workTimeMs=0;
+    let workTimeMs=null;
     try{
       const canvasTable=readTable(db,"Canvas");
       if(canvasTable.rows.length){
-        workTimeMs=Math.max(0,Number(canvasTable.rows[0].CanvasWorkTime)||0);
+        workTimeMs=validClipWorkTime(canvasTable.rows[0].CanvasWorkTime);
       }
     }catch(e){
       console.warn("CanvasWorkTime取得失敗",e);
@@ -1050,7 +1061,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
       png:blob,width:Number(r.ImageWidth)||0,height:Number(r.ImageHeight)||0,
       imageType:r.ImageType,rootPage:t.rootPage,chnkOffset,dbSize,
       workTimeMs,
-      workTimeHours:workTimeMs/3600000
+      workTimeHours:workTimeMs===null?null:workTimeMs/3600000
     };
   }
 
@@ -1291,17 +1302,19 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
         // 実作業時間はCLIPの Canvas.CanvasWorkTime を正本とする。
         const rec=getRec(p);
         if(!p.preview.frameError){appendFrameTasks(rec,p.preview.frames,p.preview.hiddenFrameIds);saveProgressWithHistory()}
-        rec.actual=Math.round((p.preview.workTimeHours||0)*100)/100;
+        rec.actual=p.preview.workTimeHours===null?"":Math.round(p.preview.workTimeHours*100)/100;
         saveProgress();
       }catch(e){p.previewError=e.message||String(e)}
       updateCard(p);
       if(!$("#orderMode").classList.contains("hidden"))renderOrderMaker();
       renderSummary();
+      if(!$("#statsMode").classList.contains("hidden"))buildStatistics();
       if(p.pageNo===selectedPageNo)renderEditor();
       if(i%2===0)await new Promise(r=>setTimeout(r,0));
     }
     $("#projectStatus").textContent=`${project.name} / ${project.pages.length}ページ`;
     $("#cmcStatus").textContent=`${project.cmcName} / CMC順序読込済み`;
+    if(!$("#thumbMode").classList.contains("hidden"))renderThumbOnly();
   }
 
   function renderBase(){
@@ -1379,6 +1392,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
         <span>${r.important?"★ ":""}${p.pageNo}ページ</span>
         <span class="pct">${Number(r.progress)||0}%</span>
       </div>
+      ${clipTimeBadge(p)}
       <div class="workChips">
         ${r.tasks.filter(t=>t.parentId===null).map(t=>{
           const c=taskCounts(r,t);
@@ -1435,7 +1449,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
       `原稿設定: ${p.width??"-"} × ${p.height??"-"} mm / ${p.resolution??"-"} dpi`+
       (p.preview
         ? `<br>CanvasPreview: ${p.preview.width} × ${p.preview.height}px / root ${p.preview.rootPage}`+
-          `<br>CanvasWorkTime: ${formatWorkTime(p.preview.workTimeMs)} (${Math.round(p.preview.workTimeMs).toLocaleString()} ms)`
+          `<br>CanvasWorkTime: ${formatClipTime(pageClipWorkTime(p))}`
         : "");
 
     $("#statusEdit").value=r.status;
@@ -1443,13 +1457,14 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     $("#pageProgressBar").style.width=(Number(r.progress)||0)+"%";
     $("#estimateEdit").value=r.estimate;
 
-    const clipWorkMs=p.preview?.workTimeMs||0;
-    const clipWorkHours=clipWorkMs/3600000;
-    $("#actualEdit").value=p.preview ? clipWorkHours.toFixed(2) : "";
+    const clipWorkMs=pageClipWorkTime(p);
+    const clipWorkHours=clipWorkMs===null?null:clipWorkMs/3600000;
+    $("#selectedClipTime").textContent="クリスタ作業時間："+formatClipTime(clipWorkMs);
+    $("#actualEdit").value=clipWorkHours===null?"":clipWorkHours.toFixed(2);
     $("#actualWorkDetail").textContent=
-      p.preview
-        ? `${formatWorkTime(clipWorkMs)} / CanvasWorkTime: ${Math.round(clipWorkMs).toLocaleString()} ms`
-        : (p.previewError ? "CLIP作業時間を取得できませんでした" : "CLIP読込待ち");
+      clipWorkMs!==null
+        ? `${formatClipTime(clipWorkMs)} / CanvasWorkTime: ${Math.round(clipWorkMs).toLocaleString()} ms`
+        : (p.preview||p.previewError ? "CLIP作業時間を取得できませんでした" : "CLIP読込待ち");
 
     $("#memoEdit").value=r.memo;
     $("#importantEdit").checked=!!r.important;
@@ -1594,7 +1609,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
         for(const id of matches)visible.add(id);
       }
       const entry=document.createElement('div');entry.className='taskOverviewPage';
-      entry.innerHTML=`<div class="taskOverviewThumb">${p.url?`<img src="${p.url}" alt="${p.pageNo}ページ">`:'<div class="small">プレビューなし</div>'}<b>${p.pageNo}ページ</b><span>${rec.progress}%・${esc(rec.status)}</span></div><div class="taskOverviewTree"></div>`;
+      entry.innerHTML=`<div class="taskOverviewThumb">${p.url?`<img src="${p.url}" alt="${p.pageNo}ページ">`:'<div class="small">プレビューなし</div>'}<b>${p.pageNo}ページ</b><span>${rec.progress}%・${esc(rec.status)}</span>${clipTimeBadge(p)}</div><div class="taskOverviewTree"></div>`;
       const tree=entry.querySelector('.taskOverviewTree');renderTaskTree(tree,p,rec,false,visible);
       if(!rec.tasks.length)tree.textContent='タスク未設定';
       container.appendChild(entry);count++;
@@ -1611,6 +1626,13 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     }
     saveProgressWithHistory();renderBase();
   }
+  function validClipWorkTime(value){return typeof value==="number"&&Number.isFinite(value)&&value>=0?value:null}
+  function pageClipWorkTime(p){return p.preview?validClipWorkTime(p.preview.workTimeMs):validClipWorkTime(p.clipWorkTimeMs)}
+  function formatClipTime(ms){
+    if(ms===null)return "未取得";
+    const minutes=Math.floor(ms/60000);return `${Math.floor(minutes/60)}時間${String(minutes%60).padStart(2,"0")}分`;
+  }
+  function clipTimeBadge(p){return `<div class="clipWorkTime" title="CLIP STUDIO PAINTがCLIPに記録した作業時間">クリスタ：${formatClipTime(pageClipWorkTime(p))}</div>`}
   function formatWorkTime(ms){
     ms=Math.max(0,Number(ms)||0);
     const totalMinutes=Math.floor(ms/60000);
@@ -1645,6 +1667,11 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     $("#statsProjectName").textContent=
       `${project.name} / 統計対象 ${total}ページ`;
 
+    let workMs=0,known=0;
+    for(const page of allPages){const ms=pageClipWorkTime(page);if(ms!==null){workMs+=ms;known++}}
+    $("#stClipTime").textContent=known?formatClipTime(workMs):"未取得";
+    $("#stClipTimeHours").textContent=known?(workMs/3600000).toFixed(2)+"時間":"";
+    $("#stClipTimeCoverage").textContent=`取得済み ${known} / ${allPages.length}ページ。保留ページも合計に含みます。`+(known<allPages.length?" 未取得分は含まれていません。":"");
     const overall=Math.round(currentOverallProgress());
     $("#stOverallPct").textContent=overall+"%";
     $("#stOverallBar").style.width=overall+"%";
@@ -1871,7 +1898,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
         const p=sorted[i];btn.textContent=`WebP変換 ${i+1}/${sorted.length}`;
         const image=p.url?await imageToWebp(p.url):null;
         pages.push({pageId:p.recordingId||pageIdentity(p),originalPage:p.originalPage||p.pageNo,displayPage:i+1,
-          clipName:p.clipName||"",memo:String(comicNotes[String(p.pageNo)]||""),bubbles:getComicBubbles(String(p.pageNo)),
+          clipName:p.clipName||"",workTimeMs:pageClipWorkTime(p),memo:String(comicNotes[String(p.pageNo)]||""),bubbles:getComicBubbles(String(p.pageNo)),
           image:image?image.data:null,width:image?.width||0,height:image?.height||0});
         if(i%3===0)await new Promise(r=>setTimeout(r,0));
       }
@@ -1894,7 +1921,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
         pages:d.pages.map((p,i)=>{
           if(p.image!==null&&p.image!==undefined&&p.image!==""&&(typeof p.image!=="string"||!/^data:image\/(png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/.test(p.image)))throw new Error("画像データ形式が不正です");
           return {pageNo:i+1,cmcNodeId:i+1,progressKey:"json:"+i,recordingId:String(p.pageId||("json:"+i)),clipName:String(p.clipName||""),
-            url:p.image||null,preview:null,previewError:null,file:null,originalPage:Number(p.originalPage)||i+1};
+            url:p.image||null,preview:null,clipWorkTimeMs:validClipWorkTime(p.workTimeMs),previewError:null,file:null,originalPage:Number(p.originalPage)||i+1};
         })};
       progressData={};progressHistory=[];comicNotes={};comicBubbles={};comicBubbleUndo=[];activeComicBubble=null;
       for(let i=0;i<d.pages.length;i++){
@@ -1956,7 +1983,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
           img.onload=()=>{ratio=img.naturalWidth/img.naturalHeight||ratio;fitCanvas()};canvas.appendChild(img);
         }else{const msg=document.createElement("span");msg.className="small";msg.textContent=p.previewError?"読込失敗":"No Preview";canvas.appendChild(msg)}
         imageArea.appendChild(canvas);
-        const label=document.createElement("div");label.className="comicLabel";label.textContent=`${orderedPages().indexOf(p)+1}ページ`+($("#thumbOrderSource").value==="custom"?`（元${p.pageNo}P）`:"");imageArea.appendChild(label);
+        const label=document.createElement("div");label.className="comicLabel";label.textContent=`${orderedPages().indexOf(p)+1}ページ`+($("#thumbOrderSource").value==="custom"?`（元${p.pageNo}P）`:"")+" ｜クリスタ："+formatClipTime(pageClipWorkTime(p));imageArea.appendChild(label);
         function fitCanvas(){
           if(!canvas.isConnected)return;
           const width=Math.max(1,Math.min(imageArea.clientWidth,(imageArea.clientHeight-label.offsetHeight)*ratio));
@@ -2029,7 +2056,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
       const r=getRec(p),card=document.createElement("div");
       card.className="thumbOnlyCard "+statusClass(r.status)+(p.pageNo===selectedPageNo?" active":"");
       card.dataset.pageNo=p.pageNo;
-      card.innerHTML=`<div class="thumbOnlyImage"></div><div class="thumbOnlyMeta"><span>${r.important?"★ ":""}${displayIndex+1}ページ${$("#thumbOrderSource").value==="custom"?` (元${p.pageNo}P)`:""}</span><span>${Number(r.progress)||0}%</span></div>`;
+      card.innerHTML=`<div class="thumbOnlyImage"></div><div class="thumbOnlyMeta"><span>${r.important?"★ ":""}${displayIndex+1}ページ${$("#thumbOrderSource").value==="custom"?` (元${p.pageNo}P)`:""}</span><span>${Number(r.progress)||0}%</span></div>${clipTimeBadge(p)}`;
       const imageArea=card.querySelector('.thumbOnlyImage'),canvas=document.createElement('div');canvas.className='thumbBubbleCanvas';imageArea.appendChild(canvas);
       let ratio=1240/1754;
       const fit=()=>{if(!canvas.isConnected)return;const width=Math.min(imageArea.clientWidth,imageArea.clientHeight*ratio);canvas.style.width=width+'px';canvas.style.height=width/ratio+'px'};
@@ -2099,7 +2126,8 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
           objectUrls.push(newUrl);
 
           const rec=getRec(p);
-          rec.actual=Math.round((preview.workTimeHours||0)*100)/100;
+          rec.actual=preview.workTimeHours===null?"":Math.round(preview.workTimeHours*100)/100;
+          updateCard(p);
           changed=true;
         }catch(e){
           // CLIP保存中など、一時的に読めない瞬間は今のサムネを維持する。
