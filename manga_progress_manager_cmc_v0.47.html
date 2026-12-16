@@ -1941,12 +1941,11 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   };
   let comicMode=false;
   let comicSpreadIndex=0;
-  function comicSpreadForPage(index){return index<=0?0:1+Math.floor((index-1)/2)}
-  function comicSpreadCount(){const pages=orderedPages();return pages.length?1+Math.ceil((pages.length-1)/2):0}
+  function comicSpreadForPage(index){return Math.floor(Math.max(0,index)/2)}
+  function comicSpreadCount(){return Math.ceil(orderedPages().length/2)}
   function comicSpreadPages(){
     const pages=orderedPages();
-    if(comicSpreadIndex===0)return {left:null,right:pages[0]||null};
-    const i=1+(comicSpreadIndex-1)*2;
+    const i=comicSpreadIndex*2;
     return {right:pages[i]||null,left:pages[i+1]||null};
   }
   function renderComic(){
