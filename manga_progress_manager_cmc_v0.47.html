@@ -428,6 +428,11 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
 .clipWorkTime{padding:6px 8px;font-size:12px;font-weight:700;color:#bfe1ff;background:#1b2b3b;overflow-wrap:anywhere}
 .selectedClipTime{font-size:18px;padding:10px;margin-bottom:12px;border-radius:6px}
 .clipTimeTotal{margin-bottom:12px}.taskOverviewThumb .clipWorkTime{text-align:center;width:100%;border-radius:4px}
+
+.comicSpread.singlePage{width:calc(var(--comic-page-width,360px) + 425px);min-width:calc(var(--comic-page-width,360px) + 425px)}
+.comicSpread.singlePage>#comicLeft{display:none}
+.comicSpread.singlePage>#comicRight{width:100%;max-width:none}
+.comicReader.textMode .comicSpread.singlePage{width:100%;min-width:0;max-width:calc(var(--comic-page-width,360px) + 425px)}
 </style>
 </head>
 <body>
@@ -1941,11 +1946,12 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
   };
   let comicMode=false;
   let comicSpreadIndex=0;
-  function comicSpreadForPage(index){return Math.floor(Math.max(0,index)/2)}
-  function comicSpreadCount(){return Math.ceil(orderedPages().length/2)}
+  function comicSpreadForPage(index){return index<=0?0:1+Math.floor((index-1)/2)}
+  function comicSpreadCount(){const pages=orderedPages();return pages.length?1+Math.ceil((pages.length-1)/2):0}
   function comicSpreadPages(){
     const pages=orderedPages();
-    const i=comicSpreadIndex*2;
+    if(comicSpreadIndex===0)return {left:null,right:pages[0]||null};
+    const i=1+(comicSpreadIndex-1)*2;
     return {right:pages[i]||null,left:pages[i+1]||null};
   }
   function renderComic(){
@@ -1962,6 +1968,7 @@ body.thumbUiHidden .comicReader.textMode .comicControls{display:flex!important;b
     const count=comicSpreadCount();
     comicSpreadIndex=Math.max(0,Math.min(Math.max(0,count-1),comicSpreadIndex));
     const pages=comicSpreadPages();
+    $("#comicReader .comicSpread").classList.toggle("singlePage",comicSpreadIndex===0&&!!pages.right);
     for(const side of ["left","right"]){
       const el=$("#comic"+(side==="left"?"Left":"Right"));
       const p=pages[side];el.replaceChildren();
